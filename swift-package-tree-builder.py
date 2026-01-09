@@ -140,31 +140,49 @@ class PackageAnalyzer:
 
         Migration complexity = count of unique packages affected if this package is migrated
         This includes the package itself and all packages that transitively depend on it.
+        Packages already migrated to Swift 6+ have complexity 0 and don't count as affected.
         """
         packages_to_process = set(self.packages.keys()) - {"MainApp"}
 
-        # For each package, calculate the set of all packages that would be affected
-        # if we migrate it (i.e., all transitive dependents)
+        # First, identify packages already migrated to Swift 6+
+        migrated_packages = set()
         for pkg in packages_to_process:
-            affected = self._get_all_dependents(pkg)
+            swift_version = self.swift_versions.get(pkg, "unknown")
+            if swift_version != "unknown":
+                try:
+                    if float(swift_version) >= 6.0:
+                        migrated_packages.add(pkg)
+                except ValueError:
+                    pass
+
+        # Set complexity to 0 for already migrated packages
+        for pkg in migrated_packages:
+            self.migration_complexity[pkg] = 0
+
+        # For each non-migrated package, calculate affected packages
+        for pkg in packages_to_process - migrated_packages:
+            affected = self._get_all_dependents(pkg, migrated_packages)
             # Complexity = size of affected packages (including the package itself)
             self.migration_complexity[pkg] = len(affected)
 
         # MainApp has no migration complexity
         self.migration_complexity["MainApp"] = 0
 
-    def _get_all_dependents(self, package: str) -> Set[str]:
-        """Get all packages that transitively depend on this package (excluding MainApp)
+    def _get_all_dependents(self, package: str, migrated_packages: Set[str] = None) -> Set[str]:
+        """Get all packages that transitively depend on this package (excluding MainApp and migrated packages)
 
-        Returns a set including the package itself and all its transitive dependents.
+        Returns a set including the package itself and all its transitive dependents that are not yet migrated.
         """
+        if migrated_packages is None:
+            migrated_packages = set()
+
         affected = {package}  # Start with the package itself
         to_process = [package]
 
         while to_process:
             current = to_process.pop()
-            # Get direct dependents (excluding MainApp)
-            direct_dependents = self.reverse_deps.get(current, set()) - {"MainApp"}
+            # Get direct dependents (excluding MainApp and already migrated packages)
+            direct_dependents = self.reverse_deps.get(current, set()) - {"MainApp"} - migrated_packages
 
             for dependent in direct_dependents:
                 if dependent not in affected:
@@ -574,7 +592,11 @@ class PackageAnalyzer:
             .data(data.nodes)
             .join("circle")
             .attr("class", "node")
-            .attr("r", d => Math.max(15, Math.sqrt(d.dependent_count + d.dep_count) * 3))
+            .attr("r", d => {{
+                // Use migration complexity to size nodes (with min/max bounds)
+                if (d.migration_complexity === 0) return 20; // MainApp
+                return Math.max(18, Math.min(45, 12 + Math.sqrt(d.migration_complexity) * 4));
+            }})
             .attr("fill", d => d.color)
             .call(drag(simulation))
             .on("click", (event, d) => {{
@@ -618,6 +640,18 @@ class PackageAnalyzer:
             }})
             .text(d => d.swift_version === 'app' ? 'APP' : d.swift_version);
 
+        // Add migration complexity badge below version
+        const complexityLabel = g.append("g")
+            .selectAll("text")
+            .data(data.nodes.filter(d => d.migration_complexity > 0))
+            .join("text")
+            .attr("class", "version-badge")
+            .attr("text-anchor", "middle")
+            .attr("dy", "1.5em")
+            .attr("fill", "#FF6B6B")
+            .attr("font-weight", "bold")
+            .text(d => `M:${{d.migration_complexity}}`);
+
         simulation.on("tick", () => {{
             link.attr("d", d => {{
                 const dx = d.target.x - d.source.x;
@@ -635,6 +669,10 @@ class PackageAnalyzer:
                 .attr("y", d => d.y);
 
             versionLabel
+                .attr("x", d => d.x)
+                .attr("y", d => d.y);
+
+            complexityLabel
                 .attr("x", d => d.x)
                 .attr("y", d => d.y);
         }});
@@ -695,7 +733,10 @@ class PackageAnalyzer:
             if (pkg.dependencies.length > 0) {{
                 html += '<h3>Depends on:</h3><ul class="package-list">';
                 pkg.dependencies.forEach(dep => {{
-                    html += `<li onclick="focusOnPackage('${{dep}}')">${{dep}}</li>`;
+                    const depNode = data.nodes.find(n => n.id === dep);
+                    const complexity = depNode ? depNode.migration_complexity : 0;
+                    const complexityStr = complexity > 0 ? ` (${{complexity}})` : '';
+                    html += `<li onclick="focusOnPackage('${{dep}}')">${{dep}}${{complexityStr}}</li>`;
                 }});
                 html += '</ul>';
             }}
@@ -703,7 +744,10 @@ class PackageAnalyzer:
             if (pkg.dependents.length > 0) {{
                 html += '<h3>Used by:</h3><ul class="package-list">';
                 pkg.dependents.forEach(dep => {{
-                    html += `<li onclick="focusOnPackage('${{dep}}')">${{dep}}</li>`;
+                    const depNode = data.nodes.find(n => n.id === dep);
+                    const complexity = depNode ? depNode.migration_complexity : 0;
+                    const complexityStr = complexity > 0 ? ` (${{complexity}})` : '';
+                    html += `<li onclick="focusOnPackage('${{dep}}')">${{dep}}${{complexityStr}}</li>`;
                 }});
                 html += '</ul>';
             }}
