@@ -444,7 +444,6 @@ class PackageAnalyzer:
             cursor: pointer;
             stroke: #fff;
             stroke-width: 2px;
-            transition: opacity 0.3s ease;
         }}
 
         .node.dimmed {{
@@ -471,7 +470,6 @@ class PackageAnalyzer:
             stroke: {Colors.LINK_DEFAULT};
             stroke-opacity: 0.6;
             stroke-width: 1.5px;
-            transition: opacity 0.3s ease;
         }}
 
         .link.dimmed {{
@@ -500,7 +498,6 @@ class PackageAnalyzer:
             font-size: 10px;
             pointer-events: none;
             user-select: none;
-            transition: opacity 0.3s ease;
         }}
 
         .node-label.dimmed {{
@@ -513,7 +510,6 @@ class PackageAnalyzer:
             pointer-events: none;
             user-select: none;
             cursor: pointer;
-            transition: opacity 0.3s ease;
         }}
 
         .version-badge.dimmed {{
@@ -602,6 +598,9 @@ class PackageAnalyzer:
             links: {json.dumps(links, indent=12)}
         }};
 
+        // Create a lookup map for faster node access
+        const nodeMap = new Map(data.nodes.map(n => [n.id, n]));
+
         const width = window.innerWidth - 350;
         const height = window.innerHeight;
 
@@ -630,11 +629,7 @@ class PackageAnalyzer:
             .force("link", d3.forceLink(data.links).id(d => d.id).distance(100))
             .force("charge", d3.forceManyBody().strength(-300))
             .force("center", d3.forceCenter(width / 2, height / 2))
-            .force("collision", d3.forceCollide().radius(35))
-            .alphaDecay(0.3);  // Faster convergence (default is 0.0228)
-
-        // Run simulation silently for initial layout before rendering
-        for (let i = 0; i < 100; ++i) simulation.tick();
+            .force("collision", d3.forceCollide().radius(35));
 
         const link = g.append("g")
             .selectAll("path")
@@ -667,7 +662,6 @@ class PackageAnalyzer:
                 return Math.max(18, Math.min(45, 12 + Math.sqrt(d.migration_complexity) * 4));
             }})
             .attr("fill", d => d.color)
-            .call(drag(simulation))
             .on("click", (event, d) => {{
                 event.stopPropagation();
                 selectedPackage = d;
@@ -746,30 +740,6 @@ class PackageAnalyzer:
                 .attr("y", d => d.y);
         }});
 
-        function drag(simulation) {{
-            function dragstarted(event) {{
-                if (!event.active) simulation.alphaTarget(0.3).restart();
-                event.subject.fx = event.subject.x;
-                event.subject.fy = event.subject.y;
-            }}
-
-            function dragged(event) {{
-                event.subject.fx = event.x;
-                event.subject.fy = event.y;
-            }}
-
-            function dragended(event) {{
-                if (!event.active) simulation.alphaTarget(0);
-                event.subject.fx = null;
-                event.subject.fy = null;
-            }}
-
-            return d3.drag()
-                .on("start", dragstarted)
-                .on("drag", dragged)
-                .on("end", dragended);
-        }}
-
         function showPackageInfo(pkg) {{
             const typeEmoji = {{
                 'app': '📱',
@@ -803,7 +773,7 @@ class PackageAnalyzer:
                 html += '<h3>Depends on:</h3><ul class="package-list">';
                 // Dependencies are already pre-sorted by complexity
                 pkg.dependencies.forEach(dep => {{
-                    const depNode = data.nodes.find(n => n.id === dep);
+                    const depNode = nodeMap.get(dep);
                     const complexity = depNode ? depNode.migration_complexity : 0;
                     const complexityStr = complexity > 0 ? ` (${{complexity}})` : '';
                     html += `<li onclick="focusOnPackage('${{dep}}')">${{dep}}${{complexityStr}}</li>`;
@@ -815,7 +785,7 @@ class PackageAnalyzer:
                 html += '<h3>Used by:</h3><ul class="package-list">';
                 // Dependents are already pre-sorted by complexity
                 pkg.dependents.forEach(dep => {{
-                    const depNode = data.nodes.find(n => n.id === dep);
+                    const depNode = nodeMap.get(dep);
                     const complexity = depNode ? depNode.migration_complexity : 0;
                     const complexityStr = complexity > 0 ? ` (${{complexity}})` : '';
                     html += `<li onclick="focusOnPackage('${{dep}}')">${{dep}}${{complexityStr}}</li>`;
@@ -831,68 +801,68 @@ class PackageAnalyzer:
             const dependents = new Set(pkg.dependents);
             const relatedNodes = new Set([pkg.id, ...dependencies, ...dependents]);
 
-            // Dim unrelated nodes
-            node.classed("dimmed", d => !relatedNodes.has(d.id));
+            // Batch all class updates in single operations per element type
+            node
+                .classed("dimmed", d => !relatedNodes.has(d.id))
+                .classed("highlighted", d => d.id === pkg.id)
+                .classed("highlighted-dependency", d => dependencies.has(d.id))
+                .classed("highlighted-dependent", d => dependents.has(d.id));
+
             label.classed("dimmed", d => !relatedNodes.has(d.id));
             versionLabel.classed("dimmed", d => !relatedNodes.has(d.id));
             complexityLabel.classed("dimmed", d => !relatedNodes.has(d.id));
 
-            // Highlight the selected node itself
-            node.classed("highlighted", d => d.id === pkg.id);
-
-            // Highlight dependencies (green) and dependents (orange)
-            node.classed("highlighted-dependency", d => dependencies.has(d.id));
-            node.classed("highlighted-dependent", d => dependents.has(d.id));
-
-            // Clear previous link highlights
-            link.classed("highlighted", false);
-            link.classed("highlighted-dependency", false);
-            link.classed("highlighted-dependent", false);
-            link.classed("dimmed", false);
-
-            // Dim unrelated links
-            link.classed("dimmed", d =>
-                !((d.source.id === pkg.id && dependencies.has(d.target.id)) ||
-                  (d.target.id === pkg.id && dependents.has(d.source.id)))
-            );
-
-            // Highlight links with direction-specific colors
-            link.classed("highlighted-dependency", d =>
-                d.source.id === pkg.id && dependencies.has(d.target.id)
-            );
-            link.classed("highlighted-dependent", d =>
-                d.target.id === pkg.id && dependents.has(d.source.id)
-            );
+            // Batch link class updates
+            link
+                .classed("highlighted", false)
+                .classed("highlighted-dependency", d =>
+                    d.source.id === pkg.id && dependencies.has(d.target.id)
+                )
+                .classed("highlighted-dependent", d =>
+                    d.target.id === pkg.id && dependents.has(d.source.id)
+                )
+                .classed("dimmed", d =>
+                    !((d.source.id === pkg.id && dependencies.has(d.target.id)) ||
+                      (d.target.id === pkg.id && dependents.has(d.source.id)))
+                );
         }}
 
         function clearHighlight() {{
-            node.classed("highlighted", false);
-            node.classed("highlighted-dependency", false);
-            node.classed("highlighted-dependent", false);
-            node.classed("dimmed", false);
-            link.classed("highlighted", false);
-            link.classed("highlighted-dependency", false);
-            link.classed("highlighted-dependent", false);
-            link.classed("dimmed", false);
+            node
+                .classed("highlighted", false)
+                .classed("highlighted-dependency", false)
+                .classed("highlighted-dependent", false)
+                .classed("dimmed", false);
+
+            link
+                .classed("highlighted", false)
+                .classed("highlighted-dependency", false)
+                .classed("highlighted-dependent", false)
+                .classed("dimmed", false);
+
             label.classed("dimmed", false);
             versionLabel.classed("dimmed", false);
             complexityLabel.classed("dimmed", false);
         }}
 
         function focusOnPackage(packageName) {{
-            const pkg = data.nodes.find(n => n.id === packageName);
+            const pkg = nodeMap.get(packageName);
             if (pkg) {{
                 selectedPackage = pkg;
+
+                // Update info and highlighting immediately without waiting
                 showPackageInfo(pkg);
                 highlightConnections(pkg);
 
-                // Zoom to package
+                // Zoom to package with a very short, smooth transition
                 const scale = 1.5;
                 const x = -pkg.x * scale + width / 2;
                 const y = -pkg.y * scale + height / 2;
 
+                // Use a short 200ms ease-out transition for smoothness without lag
                 svg.transition()
-                    .duration(750)
+                    .duration(200)
+                    .ease(d3.easeQuadOut)
                     .call(zoom.transform, d3.zoomIdentity.translate(x, y).scale(scale));
             }}
         }}
@@ -900,7 +870,7 @@ class PackageAnalyzer:
         function resetZoom() {{
             selectedPackage = null;
             svg.transition()
-                .duration(750)
+                .duration(400)
                 .call(zoom.transform, d3.zoomIdentity);
             clearHighlight();
         }}
