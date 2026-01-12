@@ -29,6 +29,8 @@ class Colors:
     # Link colors
     LINK_DEFAULT = "#999"  # Default link color
     LINK_HIGHLIGHTED = "#FF6B6B"  # Highlighted link color
+    LINK_DEPENDENCY = "#4CAF50"  # Dependencies
+    LINK_DEPENDENT = "#FF9800"  # Dependents
 
 
 class PackageAnalyzer:
@@ -430,10 +432,25 @@ class PackageAnalyzer:
             cursor: pointer;
             stroke: #fff;
             stroke-width: 2px;
+            transition: opacity 0.3s ease;
+        }}
+
+        .node.dimmed {{
+            opacity: 0.15;
         }}
 
         .node.highlighted {{
             stroke: {Colors.LINK_HIGHLIGHTED};
+            stroke-width: 3px;
+        }}
+
+        .node.highlighted-dependency {{
+            stroke: {Colors.LINK_DEPENDENCY};
+            stroke-width: 3px;
+        }}
+
+        .node.highlighted-dependent {{
+            stroke: {Colors.LINK_DEPENDENT};
             stroke-width: 3px;
         }}
 
@@ -442,6 +459,11 @@ class PackageAnalyzer:
             stroke: {Colors.LINK_DEFAULT};
             stroke-opacity: 0.6;
             stroke-width: 1.5px;
+            transition: opacity 0.3s ease;
+        }}
+
+        .link.dimmed {{
+            opacity: 0.1;
         }}
 
         .link.highlighted {{
@@ -450,12 +472,27 @@ class PackageAnalyzer:
             stroke-opacity: 1;
         }}
 
+        .link.highlighted-dependency {{
+            stroke: {Colors.LINK_DEPENDENCY};
+            stroke-width: 2.5px;
+            stroke-opacity: 1;
+        }}
+
+        .link.highlighted-dependent {{
+            stroke: {Colors.LINK_DEPENDENT};
+            stroke-width: 2.5px;
+            stroke-opacity: 1;
+        }}
+
         .node-label {{
             font-size: 10px;
             pointer-events: none;
             user-select: none;
-            text-shadow: 1px 1px 2px white, -1px -1px 2px white, 1px -1px 2px white, -1px 1px 2px white;
-            cursor: pointer;
+            transition: opacity 0.3s ease;
+        }}
+
+        .node-label.dimmed {{
+            opacity: 0.15;
         }}
 
         .version-badge {{
@@ -464,6 +501,11 @@ class PackageAnalyzer:
             pointer-events: none;
             user-select: none;
             cursor: pointer;
+            transition: opacity 0.3s ease;
+        }}
+
+        .version-badge.dimmed {{
+            opacity: 0.15;
         }}
 
         .swift-version {{
@@ -526,6 +568,17 @@ class PackageAnalyzer:
             <div class="legend-item">
                 <div class="legend-color" style="background: {Colors.INTERMEDIATE};"></div>
                 <span>Intermediate</span>
+            </div>
+            <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid #eee; font-size: 12px; color: #666;">
+                <div style="margin-bottom: 5px; font-weight: 600;">Highlight colors:</div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: {Colors.LINK_DEPENDENCY};"></div>
+                    <span>Dependencies</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: {Colors.LINK_DEPENDENT};"></div>
+                    <span>Dependents</span>
+                </div>
             </div>
         </div>
     </div>
@@ -756,19 +809,56 @@ class PackageAnalyzer:
         }}
 
         function highlightConnections(pkg) {{
-            const connectedNodes = new Set([pkg.id, ...pkg.dependencies, ...pkg.dependents]);
+            const dependencies = new Set(pkg.dependencies);
+            const dependents = new Set(pkg.dependents);
+            const relatedNodes = new Set([pkg.id, ...dependencies, ...dependents]);
 
-            node.classed("highlighted", d => connectedNodes.has(d.id));
+            // Dim unrelated nodes
+            node.classed("dimmed", d => !relatedNodes.has(d.id));
+            label.classed("dimmed", d => !relatedNodes.has(d.id));
+            versionLabel.classed("dimmed", d => !relatedNodes.has(d.id));
+            complexityLabel.classed("dimmed", d => !relatedNodes.has(d.id));
 
-            link.classed("highlighted", d =>
-                (d.source.id === pkg.id && connectedNodes.has(d.target.id)) ||
-                (d.target.id === pkg.id && connectedNodes.has(d.source.id))
+            // Highlight the selected node itself
+            node.classed("highlighted", d => d.id === pkg.id);
+
+            // Highlight dependencies (green) and dependents (orange)
+            node.classed("highlighted-dependency", d => dependencies.has(d.id));
+            node.classed("highlighted-dependent", d => dependents.has(d.id));
+
+            // Clear previous link highlights
+            link.classed("highlighted", false);
+            link.classed("highlighted-dependency", false);
+            link.classed("highlighted-dependent", false);
+            link.classed("dimmed", false);
+
+            // Dim unrelated links
+            link.classed("dimmed", d =>
+                !((d.source.id === pkg.id && dependencies.has(d.target.id)) ||
+                  (d.target.id === pkg.id && dependents.has(d.source.id)))
+            );
+
+            // Highlight links with direction-specific colors
+            link.classed("highlighted-dependency", d =>
+                d.source.id === pkg.id && dependencies.has(d.target.id)
+            );
+            link.classed("highlighted-dependent", d =>
+                d.target.id === pkg.id && dependents.has(d.source.id)
             );
         }}
 
         function clearHighlight() {{
             node.classed("highlighted", false);
+            node.classed("highlighted-dependency", false);
+            node.classed("highlighted-dependent", false);
+            node.classed("dimmed", false);
             link.classed("highlighted", false);
+            link.classed("highlighted-dependency", false);
+            link.classed("highlighted-dependent", false);
+            link.classed("dimmed", false);
+            label.classed("dimmed", false);
+            versionLabel.classed("dimmed", false);
+            complexityLabel.classed("dimmed", false);
         }}
 
         function focusOnPackage(packageName) {{
