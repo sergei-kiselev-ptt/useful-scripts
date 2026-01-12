@@ -237,7 +237,6 @@ class PackageAnalyzer:
         import json
 
         # Prepare data for D3.js
-        leaf_packages = set(self.find_leaf_packages())
         root_packages = set(self.find_root_packages())
 
         # Group packages by Swift version for the filter
@@ -252,11 +251,12 @@ class PackageAnalyzer:
         for i, package in enumerate(sorted(self.packages.keys())):
             stats = self.get_package_stats(package)
 
-            # Determine node type and color
+            # Determine node type and color based on migration complexity
             if package == "MainApp":
                 node_type = "app"
                 color = Colors.MAIN_APP
-            elif package in leaf_packages:
+            elif stats["migration_complexity"] == 1:
+                # Packages with complexity 1 are essentially "leaf" packages
                 node_type = "leaf"
                 color = Colors.LEAF
             elif package in root_packages:
@@ -275,13 +275,25 @@ class PackageAnalyzer:
                 except ValueError:
                     pass
 
+            # Sort dependencies and dependents by migration complexity (descending)
+            sorted_dependencies = sorted(
+                stats["dependencies"],
+                key=lambda dep: self.migration_complexity.get(dep, 0),
+                reverse=True
+            )
+            sorted_dependents = sorted(
+                stats["dependents"],
+                key=lambda dep: self.migration_complexity.get(dep, 0),
+                reverse=True
+            )
+
             nodes.append(
                 {
                     "id": package,
                     "type": node_type,
                     "color": color,
-                    "dependencies": list(stats["dependencies"]),
-                    "dependents": list(stats["dependents"]),
+                    "dependencies": sorted_dependencies,
+                    "dependents": sorted_dependents,
                     "dep_count": stats["dependency_count"],
                     "dependent_count": stats["dependent_count"],
                     "swift_version": stats["swift_version"],
@@ -559,7 +571,7 @@ class PackageAnalyzer:
             </div>
             <div class="legend-item">
                 <div class="legend-color" style="background: {Colors.LEAF};"></div>
-                <span>🍃 Leaf</span>
+                <span>🍃 Complexity 1</span>
             </div>
             <div class="legend-item">
                 <div class="legend-color" style="background: {Colors.ROOT};"></div>
@@ -618,7 +630,11 @@ class PackageAnalyzer:
             .force("link", d3.forceLink(data.links).id(d => d.id).distance(100))
             .force("charge", d3.forceManyBody().strength(-300))
             .force("center", d3.forceCenter(width / 2, height / 2))
-            .force("collision", d3.forceCollide().radius(35));
+            .force("collision", d3.forceCollide().radius(35))
+            .alphaDecay(0.3);  // Faster convergence (default is 0.0228)
+
+        // Run simulation silently for initial layout before rendering
+        for (let i = 0; i < 100; ++i) simulation.tick();
 
         const link = g.append("g")
             .selectAll("path")
@@ -785,6 +801,7 @@ class PackageAnalyzer:
 
             if (pkg.dependencies.length > 0) {{
                 html += '<h3>Depends on:</h3><ul class="package-list">';
+                // Dependencies are already pre-sorted by complexity
                 pkg.dependencies.forEach(dep => {{
                     const depNode = data.nodes.find(n => n.id === dep);
                     const complexity = depNode ? depNode.migration_complexity : 0;
@@ -796,6 +813,7 @@ class PackageAnalyzer:
 
             if (pkg.dependents.length > 0) {{
                 html += '<h3>Used by:</h3><ul class="package-list">';
+                // Dependents are already pre-sorted by complexity
                 pkg.dependents.forEach(dep => {{
                     const depNode = data.nodes.find(n => n.id === dep);
                     const complexity = depNode ? depNode.migration_complexity : 0;
